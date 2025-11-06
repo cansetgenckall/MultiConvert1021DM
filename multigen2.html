@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GS1 Code Processor</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Load Inter Font -->
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f7f9fb;
+        }
+        /* Custom styles for the result containers */
+        .result-item {
+            border-left: 4px solid #3b82f6; /* Blue border for visual separation */
+            transition: all 0.3s ease;
+        }
+        .result-item:hover {
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        }
+        /* Style for the temporary message box */
+        #messageBox {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            z-index: 1000;
+            opacity: 0;
+            transition: opacity 0.5s ease;
+        }
+        .message-success {
+            background-color: #d1fae2;
+            color: #065f46;
+            border-left: 4px solid #10b981;
+        }
+        .message-error {
+            background-color: #fee2e2;
+            color: #991b1b;
+            border-left: 4px solid #f87171;
+        }
+        /* Styling for the external barcode image */
+        .tec-it-barcode-img {
+            /* Set a consistent size for display */
+            width: 120px; 
+            height: 120px;
+            display: block;
+            margin: 0 auto;
+        }
+
+        /* --- Print Styles for Clean PDF Output --- */
+        @media print {
+            body {
+                background-color: white !important;
+                padding: 0;
+                margin: 0;
+            }
+            /* Hide the input section, button group, and message box */
+            #skuInput, #codeInput, .mb-10, #messageBox, header p {
+                display: none !important;
+            }
+            /* Reset the container layout for printing */
+            .max-w-4xl {
+                max-width: none !important;
+                width: 100% !important;
+                box-shadow: none !important;
+                margin: 0 !important;
+                padding: 10px !important;
+            }
+            /* Make results clear */
+            .result-item {
+                border: 1px solid #ccc;
+                border-left: 4px solid #3b82f6;
+                padding: 10px;
+                margin-bottom: 10px;
+                page-break-inside: avoid; /* Prevents splitting a single result item across pages */
+            }
+            /* Ensure images print clearly */
+            .tec-it-barcode-img {
+                width: 100px; 
+                height: 100px;
+            }
+        }
+    </style>
+    <!-- Note: bwip-js script has been removed as we are now using the TEC-IT API -->
+</head>
+<body class="p-4 md:p-8 min-h-screen">
+
+    <div class="max-w-4xl mx-auto bg-white shadow-xl rounded-2xl p-6 md:p-10">
+        <header class="mb-8 border-b pb-4">
+            <h1 class="text-3xl font-bold text-gray-800">GS1 Code Data Processor</h1>
+            <p class="text-gray-500 mt-1">This is for generating the 01-10-21-240 version of DataMatrix to 01-21-21-240 Version</p>
+        </header>
+        
+        <!-- SKU Input Area -->
+        <div class="mb-6 p-4 border border-gray-200 rounded-xl bg-gray-50">
+            <label for="skuInput" class="block text-lg font-medium text-gray-700 mb-2">
+                SKU
+            </label>
+            <input type="text" id="skuInput" class="w-full p-3 border border-gray-300 rounded-lg focus:ring-purple-500 focus:border-purple-500 font-mono text-sm" placeholder="e.g. 12345678">
+            <p class="text-xs text-gray-500 mt-1">If provided, this SKU will be appended as **(240[SKU])**. The full concatenated string with 01-21-21-240 format is sent to the GS1 Data Matrix Generator.</p>
+        </div>
+
+        <!-- Main Code Input Area -->
+        <div class="mb-8">
+            <label for="codeInput" class="block text-lg font-medium text-gray-700 mb-2">
+                Input GS1 Codes (One per line)
+            </label>
+            <textarea id="codeInput" rows="8" class="w-full p-4 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500 font-mono text-sm" placeholder="e.g.
+0103830087501469104162792621700040
+0103830087501469104162792621700031
+...">0103830087501469104162792621700040
+0103830087501469104162792621700031
+0103830087501469104162792621700030
+01038300875014691041627926217000370
+0103830087501469104162792621700041
+0103830087501469104162792621700032
+0103830087501469104162792621700033
+0103830087501469104162792621700034
+0103830087501469104162792621700035
+0103830087501469104162792621700036
+0103830087501469104162792621700042
+0103830087501469104162792621700043</textarea>
+        </div>
+
+        <!-- Button Area -->
+        <div class="mb-10 flex flex-col sm:flex-row space-y-4 sm:space-y-0 sm:space-x-4">
+            <button onclick="processCodes()" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 px-6 rounded-xl transition duration-150 ease-in-out shadow-lg shadow-blue-500/50">
+                Process & Generate Barcodes
+            </button>
+            <!-- Updated button to trigger browser's print function -->
+            <button id="printPdfBtn" onclick="window.print()" class="flex-1 bg-green-600 hover:bg-green-700 text-white font-semibold py-3 px-6 rounded-xl transition duration-150 ease-in-out shadow-lg shadow-green-500/50">
+                Print/Save as PDF
+            </button>
+        </div>
+
+        <!-- Results Area -->
+        <section id="results" class="space-y-6">
+            <h2 class="text-2xl font-semibold text-gray-800 border-b pb-2">Results</h2>
+            <p id="initial-message" class="text-gray-500">Press the button above to process the codes.</p>
+        </section>
+    </div>
+
+    <!-- Temporary Message Box (for notifications/errors) -->
+    <div id="messageBox" class="p-3 rounded-lg shadow-xl" style="width: fit-content;"></div>
+
+    <script>
+        /**
+         * Utility function to display a temporary notification message (since alert() is forbidden).
+         * @param {string} message The message to display.
+         * @param {string} type 'success' or 'error'.
+         */
+        function displayMessage(message, type = 'success') {
+            const box = document.getElementById('messageBox');
+            box.textContent = message;
+            box.className = 'p-3 rounded-lg shadow-xl'; // Reset classes
+            box.classList.add(type === 'success' ? 'message-success' : 'message-error');
+            box.style.opacity = 1;
+
+            // Automatically hide after 4 seconds
+            setTimeout(() => {
+                box.style.opacity = 0;
+            }, 4000);
+        }
+
+        /**
+         * Simple utility to pause execution.
+         * @param {number} ms The time in milliseconds to wait.
+         */
+        function sleep(ms) {
+            return new Promise(resolve => setTimeout(resolve, ms));
+        }
+
+        /**
+         * Splits an array into smaller chunks (batches).
+         * @param {Array<string>} array The array to chunk.
+         * @param {number} size The size of each chunk.
+         * @returns {Array<Array<string>>} The array of chunks.
+         */
+        function chunkArray(array, size) {
+            const chunkedArr = [];
+            for (let i = 0; i < array.length; i += size) {
+                chunkedArr.push(array.slice(i, i + size));
+            }
+            return chunkedArr;
+        }
+
+        /**
+         * Converts the input code: replaces the 17th and 18th characters (indices 16 and 17) 
+         * from '10' to '21'.
+         * @param {string} code The original GS1 data string.
+         * @returns {string} The transformed GS1 data string.
+         */
+        function transformCode(code) {
+            // Check if the code is long enough and contains '10' at the correct position (AI index 16/17)
+            if (code.length >= 18 && code.substring(16, 18) === '10') {
+                // Slice the string: (0 to 16) + '21' + (18 to end)
+                const transformed = code.slice(0, 16) + '21' + code.slice(18);
+                return transformed;
+            }
+            // If the code doesn't match the required pattern, return it unchanged.
+            return code;
+        }
+        
+        /**
+         * Main function to process all input codes and display results in batches.
+         */
+        async function processCodes() {
+            const inputElement = document.getElementById('codeInput');
+            const skuInput = document.getElementById('skuInput');
+            const resultsContainer = document.getElementById('results');
+            const initialMessage = document.getElementById('initial-message');
+            
+            if (initialMessage) {
+                initialMessage.classList.add('hidden');
+            }
+
+            // Clear previous results
+            Array.from(resultsContainer.children).forEach(child => {
+                if (child.tagName !== 'H2' && child.id !== 'initial-message') {
+                    child.remove();
+                }
+            });
+
+            const rawInput = inputElement.value;
+            const sku = skuInput.value.trim(); // Get SKU value
+            
+            const CODES_PER_BATCH = 9; // Batch size
+            const DELAY_MS = 5000; // Delay between batches (Updated to 5000ms)
+
+            const codes = rawInput.split('\n')
+                                  .map(code => code.trim())
+                                  .filter(code => code.length > 0);
+            
+            if (codes.length === 0) {
+                resultsContainer.innerHTML += '<p class="text-red-500 p-4">Please enter one or more codes.</p>';
+                return;
+            }
+
+            const codeBatches = chunkArray(codes, CODES_PER_BATCH);
+            let successfulGenerations = 0;
+            
+            // Iterate over batches with a delay
+            for (const [batchIndex, batch] of codeBatches.entries()) {
+                
+                // Introduce a delay after the first batch is processed to prevent overwhelming the API
+                if (batchIndex > 0) {
+                    displayMessage(`Waiting ${DELAY_MS / 1000}s before processing Batch ${batchIndex + 1}...`, "error");
+                    await sleep(DELAY_MS); // Use the delay constant
+                }
+
+                batch.forEach((originalCode, indexInBatch) => {
+                    // Calculate the overall index in the complete list
+                    const index = (batchIndex * CODES_PER_BATCH) + indexInBatch;
+                    const itemNumber = index + 1;
+
+                    // Step 1: Perform the '10' -> '21' transformation
+                    const transformedCode = transformCode(originalCode);
+                    
+                    let finalCodeForEncoding = transformedCode;
+                    let finalCodeForDisplay = transformedCode; 
+                    
+                    // 1. If an SKU is provided, append AI 240/SKU directly, with NO separator.
+                    if (sku) {
+                        const skuWithAI = '240' + sku;
+                        
+                        // Encoding & Display: Append 240[SKU]
+                        finalCodeForEncoding += skuWithAI;
+                        finalCodeForDisplay += skuWithAI;
+                    }
+                    
+                    // Create the TEC-IT URL, ensuring data is URL encoded
+                    const encodedData = encodeURIComponent(finalCodeForEncoding);
+                    // The API URL remains the same, but references to the service name are removed from the UI
+                    const tecItUrl = `https://barcode.tec-it.com/barcode.ashx?data=${encodedData}&code=GS1DataMatrix&translate-esc=on&dmsize=Default`;
+
+
+                    // 1. Create the result item container
+                    const resultItem = document.createElement('div');
+                    resultItem.className = 'result-item p-4 bg-gray-50 rounded-lg flex flex-col md:flex-row items-start md:items-center space-y-4 md:space-y-0 md:space-x-6';
+                    resultItem.dataset.originalCode = originalCode;
+                    
+                    // 2. Left side: Text results
+                    const textContainer = document.createElement('div');
+                    textContainer.className = 'flex-grow';
+                    
+                    // Only display the batch number.
+                    const encodedNote = `Batch ${batchIndex + 1}`;
+                    
+                    textContainer.innerHTML = `
+                        <p class="text-sm font-medium text-blue-600">Conversion ${itemNumber}:</p>
+                        <p class="font-mono text-gray-800 break-words text-sm">${finalCodeForDisplay}</p>
+                        <p class="text-xs text-gray-400 mt-2">Original: ${originalCode}</p>
+                        <p class="text-xs text-purple-600 mt-1 font-medium">${encodedNote}</p>
+                    `;
+                    resultItem.appendChild(textContainer);
+                    
+                    // 3. Right side: Barcode image 
+                    const qrContainerWrapper = document.createElement('div');
+                    qrContainerWrapper.className = 'flex-shrink-0 text-center';
+
+                    qrContainerWrapper.innerHTML = `
+                        <p class="text-xs font-medium text-gray-700 mb-2">GS1 Data Matrix ${itemNumber}:</p>
+                        <div class="p-2 bg-white inline-block border border-gray-200 rounded-lg">
+                            <div style="text-align: center;">
+                                <img alt="Data Matrix Barcode" src="${tecItUrl}" class="tec-it-barcode-img"/>
+                            </div>
+                            <!-- External link structure removed -->
+                        </div>
+                    `;
+                    resultItem.appendChild(qrContainerWrapper);
+
+                    resultsContainer.appendChild(resultItem);
+                    successfulGenerations++;
+                });
+            } // End of batch loop
+            
+            if (successfulGenerations > 0) {
+                 displayMessage(`Successfully processed ${successfulGenerations} codes in ${codeBatches.length} batches. Use the "Print/Save as PDF" button for a clean hardcopy.`, "success");
+            }
+        }
+
+        // Run the processing function on load with the default content
+        window.onload = function() {
+            // Set a default SKU for easy testing
+            document.getElementById('skuInput').value = '12345678';
+            processCodes();
+        }
+    </script>
+
+</body>
+</html>
